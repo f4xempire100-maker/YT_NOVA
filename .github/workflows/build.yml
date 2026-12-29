@@ -5,10 +5,13 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -19,36 +22,41 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Find Android project and build APK
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Find project (unzips it if only the ZIP was uploaded)
         run: |
-          set -e
-          APP_DIR=""
-          if [ -f "YT_NOVA_COMPLETE_PROJECT/android-app/build.gradle.kts" ]; then
-            APP_DIR="YT_NOVA_COMPLETE_PROJECT/android-app"
-          elif [ -f "android-app/build.gradle.kts" ]; then
-            APP_DIR="android-app"
-          elif [ -f "build.gradle.kts" ]; then
-            APP_DIR="."
-          else
-            echo "ERROR: Android Gradle project not found in repository."
-            find . -maxdepth 4
-            exit 1
+          find_app() { find "$1" -name settings.gradle.kts -path '*android-app/*' -not -path '*/.git/*' | head -1; }
+          settings=$(find_app .)
+          if [ -z "$settings" ]; then
+            zipfile=$(find . -maxdepth 2 -iname 'YT_NOVA*.zip' | sort -V | tail -1)
+            if [ -z "$zipfile" ]; then
+              echo "::error::No Android project and no YT_NOVA*.zip found"
+              exit 1
+            fi
+            echo "Unzipping $zipfile"
+            unzip -q -o "$zipfile" -d _unzipped
+            settings=$(find_app _unzipped)
           fi
-
+          [ -n "$settings" ] || { echo "::error::android-app/settings.gradle.kts not found"; exit 1; }
+          APP_DIR=$(dirname "$settings")
+          props="$APP_DIR/gradle.properties"
+          if ! grep -qs '^android.useAndroidX=true' "$props"; then
+            printf '\nandroid.useAndroidX=true\norg.gradle.jvmargs=-Xmx2048m\n' >> "$props"
+          fi
           echo "Using project directory: $APP_DIR"
-          cd "$APP_DIR"
+          echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
 
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace
-          else
-            echo "gradlew missing, checking system gradle..."
-            gradle assembleDebug --stacktrace
-          fi
+      - name: Build APK
+        run: gradle -p "$APP_DIR" assembleDebug --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: yt-nova-debug-apk
-          path: "**/app/build/outputs/apk/debug/*.apk"
+          path: ${{ env.APP_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 3

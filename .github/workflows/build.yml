@@ -8,29 +8,47 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: YT_NOVA_COMPLETE_PROJECT/android-app
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Find Android project and build APK
+        run: |
+          set -e
+          APP_DIR=""
+          if [ -f "YT_NOVA_COMPLETE_PROJECT/android-app/build.gradle.kts" ]; then
+            APP_DIR="YT_NOVA_COMPLETE_PROJECT/android-app"
+          elif [ -f "android-app/build.gradle.kts" ]; then
+            APP_DIR="android-app"
+          elif [ -f "build.gradle.kts" ]; then
+            APP_DIR="."
+          else
+            echo "ERROR: Android Gradle project not found in repository."
+            find . -maxdepth 4
+            exit 1
+          fi
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+          echo "Using project directory: $APP_DIR"
+          cd "$APP_DIR"
+
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            echo "gradlew missing, checking system gradle..."
+            gradle assembleDebug --stacktrace
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: yt-nova-debug-apk
-          path: YT_NOVA_COMPLETE_PROJECT/android-app/app/build/outputs/apk/debug/*.apk
+          path: "**/app/build/outputs/apk/debug/*.apk"
